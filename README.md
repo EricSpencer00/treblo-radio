@@ -24,7 +24,7 @@ npm start
 
 Open <http://127.0.0.1:4173>. Upload a playlist file or paste a supported provider URL. The strict Wikipedia step can take a little time for a large artist list.
 
-You can also paste 1–100 artists into the manual check. After the Wikipedia result comes back, choose **USE ELIGIBLE ARTISTS** to make the passing names the active radio source. Manual names are represented by lightweight radio seeds so the same queue worker can be used without inventing playlist tracks.
+The primary workflow is manual: type one artist at a time and press Enter. Treblo Radio checks Wikipedia immediately, canonicalizes capitalization to the exact article title, and adds passing names to the active radio source. You can also import a 1–100 name artist file from the secondary Import section. Manual names are represented by lightweight radio seeds so the same queue worker can be used without inventing playlist tracks.
 
 Run one worker cycle directly:
 
@@ -32,10 +32,10 @@ Run one worker cycle directly:
 npm run radio
 ```
 
-For a local cron job, edit your user crontab and run the worker from this directory. This example tops the queue up every 15 minutes and keeps the target queue around two songs:
+For a local cron job, edit your user crontab and run the worker from this directory. Treblo generations return two songs, so this tops the queue up every two minutes and keeps the target queue around two playable songs:
 
 ```cron
-*/15 * * * * cd /Users/eric/treblo-radio && /usr/local/bin/npm run radio >> .data/radio.log 2>&1
+*/2 * * * * cd /Users/eric/treblo-radio && /usr/local/bin/npm run radio >> .data/radio.log 2>&1
 ```
 
 Use the actual path returned by `which npm` on your machine.

@@ -19,6 +19,7 @@ function initialState() {
 export function createStore(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, "radio.json");
+  const lockDir = path.join(dataDir, "radio.lock");
 
   function load() {
     if (!fs.existsSync(file)) return initialState();
@@ -36,5 +37,20 @@ export function createStore(dataDir) {
     return state;
   }
 
-  return { file, load, save };
+  function acquireLock({ staleMs = 30 * 60 * 1000 } = {}) {
+    try {
+      fs.mkdirSync(lockDir);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const age = Date.now() - fs.statSync(lockDir).mtimeMs;
+      if (age < staleMs) throw new Error("A radio cycle is already running.");
+      fs.rmdirSync(lockDir);
+      fs.mkdirSync(lockDir);
+    }
+    return () => {
+      try { fs.rmdirSync(lockDir); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    };
+  }
+
+  return { file, load, save, acquireLock };
 }

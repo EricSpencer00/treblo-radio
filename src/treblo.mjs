@@ -25,8 +25,9 @@ export class TrebloClient {
       body: JSON.stringify({
         tags,
         prompt,
-        enable_streaming: true,
-        stream_format: "mp3",
+        // The public status endpoint exposes stream preparation before it
+        // supplies a durable audio URL. A radio queue needs the latter.
+        enable_streaming: false,
         output_format: "mp3",
         align_lyrics: true,
       }),
@@ -45,9 +46,13 @@ export class TrebloClient {
     const deadline = Date.now() + this.pollTimeoutMs;
     while (Date.now() < deadline) {
       const status = await this.getStatus(taskId);
-      onStatus(status.status);
-      if (status.status === "SUCCESS") return this.getGeneration(taskId);
-      if (status.status === "FAILURE") throw new Error("Treblo reported FAILURE for the generation.");
+      const statusName = typeof status === "string" ? status : status.status;
+      onStatus(statusName);
+      if (statusName === "SUCCESS" || statusName === "GENERATING_STREAMING_READY") {
+        const result = await this.getGeneration(taskId);
+        if (result.song_paths?.length || result.audio_url) return result;
+      }
+      if (statusName === "FAILURE") throw new Error("Treblo reported FAILURE for the generation.");
       await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
     }
     throw new Error(`Timed out waiting for Treblo task ${taskId}.`);

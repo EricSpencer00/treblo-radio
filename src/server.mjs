@@ -8,7 +8,7 @@ import { parsePlaylistText, mergeTracks } from "./providers/playlist.mjs";
 import { fetchProviderPlaylist } from "./providers/index.mjs";
 import { WikipediaVerifier } from "./wikipedia.mjs";
 import { TrebloClient } from "./treblo.mjs";
-import { checkManualArtists, loadManualArtists, prepareRadio, runRadioCycle } from "./radio.mjs";
+import { addManualArtist, checkManualArtists, loadManualArtists, markSongPlayed, prepareRadio, removeArtist, runRadioCycle } from "./radio.mjs";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(root, "../public");
@@ -99,6 +99,41 @@ async function handle(req, res) {
         eligibleArtists: result.eligibleArtists,
         rejectedArtists: result.rejectedArtists,
       });
+    } catch (error) {
+      return send(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (req.method === "POST" && url.pathname === "/api/add-artist") {
+    try {
+      const body = await readJson(req);
+      const result = await addManualArtist({ store, verifier, input: body.artist });
+      return send(res, 200, {
+        ok: true,
+        added: result.added,
+        duplicate: result.duplicate ?? false,
+        artist: result.artist ?? null,
+        rejected: result.rejected ?? null,
+        trackCount: result.state.playlist.length,
+        eligibleArtists: result.state.eligibleArtists,
+      });
+    } catch (error) {
+      return send(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (req.method === "POST" && url.pathname === "/api/remove-artist") {
+    try {
+      const body = await readJson(req);
+      const result = removeArtist({ store, name: body.artist });
+      return send(res, 200, { ok: true, removed: result.removed, artist: result.artist ?? null });
+    } catch (error) {
+      return send(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (req.method === "POST" && url.pathname === "/api/mark-played") {
+    try {
+      const body = await readJson(req);
+      const result = markSongPlayed({ store, jobId: body.jobId });
+      return send(res, 200, { ok: true, job: result.job });
     } catch (error) {
       return send(res, 400, { ok: false, error: error.message });
     }

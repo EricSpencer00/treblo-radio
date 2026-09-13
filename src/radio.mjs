@@ -18,6 +18,16 @@ function uniqueArtists(tracks) {
   return [...new Set(tracks.map((track) => track.artist).filter(Boolean))];
 }
 
+const normalized = (value) => String(value ?? "").trim().toLowerCase();
+const isPlayableUrl = (value) => {
+  try { return ["http:", "https:"].includes(new URL(value).protocol); } catch { return false; }
+};
+
+function playableUrls(result) {
+  const candidates = Array.isArray(result?.song_paths) ? result.song_paths : [result?.audio_url];
+  return [...new Set(candidates.filter(isPlayableUrl))];
+}
+
 export function parseArtistList(input) {
   const artists = [...new Set(String(input ?? "")
     .split(/[\r\n,]+/)
@@ -49,6 +59,62 @@ export async function loadManualArtists({ store, verifier, input }) {
   return { state, ...result };
 }
 
+export async function addManualArtist({ store, verifier, input }) {
+  const artists = parseArtistList(input);
+  if (artists.length !== 1) throw new Error("Add one artist at a time, then press Enter.");
+  const [name] = artists;
+  const state = store.load();
+  const existing = state.eligibleArtists.find((artist) => [artist.name, artist.inputName, artist.wikipedia?.title]
+    .filter(Boolean)
+    .some((candidate) => candidate.toLowerCase() === name.toLowerCase()));
+  if (existing) return { state, added: false, duplicate: true, artist: existing };
+
+  const result = await checkManualArtists({ verifier, input: name });
+  if (!result.eligibleArtists.length) {
+    return { state, added: false, rejected: result.rejectedArtists[0] };
+  }
+
+  const artist = result.eligibleArtists[0];
+  state.importedAt ??= new Date().toISOString();
+  state.source ??= "Manual artist list";
+  state.playlist.push({
+    id: `manual_${Date.now()}`,
+    artist: artist.name,
+    title: `${artist.name} radio seed`,
+    album: "",
+    source: "manual artist list",
+    sourceUrl: "",
+  });
+  state.eligibleArtists.push(artist);
+  state.lastError = null;
+  store.save(state);
+  return { state, added: true, artist };
+}
+
+export function removeArtist({ store, name }) {
+  const state = store.load();
+  const target = normalized(name);
+  const artist = state.eligibleArtists.find((candidate) => normalized(candidate.name) === target);
+  if (!artist) return { state, removed: false };
+  state.eligibleArtists = state.eligibleArtists.filter((candidate) => candidate.name !== artist.name);
+  state.playlist = state.playlist.filter((track) => normalized(track.artist) !== target);
+  state.jobs = state.jobs.filter((job) => normalized(job.artist) !== target && normalized(job.sourceTrack?.artist) !== target);
+  state.cursor = state.playlist.length ? state.cursor % state.playlist.length : 0;
+  state.lastError = null;
+  store.save(state);
+  return { state, removed: true, artist };
+}
+
+export function markSongPlayed({ store, jobId }) {
+  const state = store.load();
+  const job = state.jobs.find((candidate) => candidate.id === jobId);
+  if (!job) throw new Error("Generated song not found.");
+  if (!job.audioUrl) throw new Error("Generated song is not playable yet.");
+  job.playedAt ??= new Date().toISOString();
+  store.save(state);
+  return { state, job };
+}
+
 export async function prepareRadio({ store, verifier, tracks, source }) {
   if (!tracks.length) throw new Error("The playlist did not contain any artist/title pairs.");
   const { eligibleArtists, rejectedArtists } = await verifyArtists(uniqueArtists(tracks), verifier);
@@ -67,8 +133,8 @@ export async function prepareRadio({ store, verifier, tracks, source }) {
 }
 
 function findEligibleArtist(state, name) {
-  if (state.deniedArtists.includes(name)) return null;
-  return state.eligibleArtists.find((artist) => artist.name === name);
+  if (state.deniedArtists.some((artist) => normalized(artist) === normalized(name))) return null;
+  return state.eligibleArtists.find((artist) => normalized(artist.name) === normalized(name));
 }
 
 function isArtistRejection(error) {
@@ -79,19 +145,126 @@ function isArtistRejection(error) {
 }
 
 function readyJobs(state) {
-  return state.jobs.filter((job) => ["SUCCESS", "PLANNED", "SUBMITTED"].includes(job.status));
+  return state.jobs.filter((job) => !job.playedAt && job.status === "SUCCESS" && isPlayableUrl(job.audioUrl));
+}
+
+function readySongCount(state) {
+  return readyJobs(state).length;
+}
+
+function reportedReadySongCount(state, treblo) {
+  return readySongCount(state) + (!treblo.hasKey ? state.jobs.filter((job) => job.status === "PLANNED").length : 0);
+}
+
+function songValue(value, index) {
+  return Array.isArray(value) ? value[index] ?? value[0] ?? null : value ?? null;
+}
+
+function addGeneratedSongs(state, job, result) {
+  const audioUrls = playableUrls(result);
+  if (!audioUrls.length) throw new Error("Treblo completed without a playable audio URL.");
+  job.status = "SUCCESS";
+  job.audioUrl = audioUrls[0];
+  job.lyrics = songValue(result.lyrics ?? result.song_lyrics, 0);
+  job.result = {
+    id: result.id ?? job.taskId,
+    status: result.status ?? "SUCCESS",
+    modelVersion: result.model_version ?? null,
+    song_paths: audioUrls,
+  };
+
+  for (const [index, audioUrl] of audioUrls.slice(1).entries()) {
+    state.jobs.unshift({
+      ...job,
+      id: `${job.id}_song_${index + 2}`,
+      parentJobId: job.id,
+      audioUrl,
+      lyrics: songValue(result.lyrics ?? result.song_lyrics, index + 1),
+    });
+  }
+}
+
+function pendingJobs(state) {
+  return state.jobs.filter((job) => job.taskId && !job.audioUrl && ["QUEUED", "RECEIVED", "GENERATING", "GENERATING_STREAMING_READY", "RETRYING"].includes(job.status));
+}
+
+function updateLiveJob(store, id, update) {
+  const state = store.load();
+  const job = state.jobs.find((candidate) => candidate.id === id);
+  if (!job) return null;
+  update(job, state);
+  store.save(state);
+  return { state, job };
+}
+
+function isTransient(error) {
+  if (/completed without a playable audio url/i.test(String(error?.message))) return false;
+  return !error?.status || error.status === 408 || error.status === 429 || error.status >= 500;
+}
+
+async function completeExistingJob({ store, treblo, jobId }) {
+  const current = store.load().jobs.find((job) => job.id === jobId);
+  if (!current?.taskId) return false;
+  try {
+    const result = await treblo.waitForCompletion(current.taskId, (status) => {
+      updateLiveJob(store, jobId, (job) => {
+        job.status = status;
+        job.statusHistory = [...(job.statusHistory ?? []), { status, at: new Date().toISOString() }].slice(-24);
+      });
+    });
+    const latest = store.load();
+    const job = latest.jobs.find((candidate) => candidate.id === jobId);
+    if (!job) return false;
+    addGeneratedSongs(latest, job, result);
+    latest.lastError = null;
+    store.save(latest);
+    return true;
+  } catch (error) {
+    updateLiveJob(store, jobId, (job, state) => {
+      job.error = error.message;
+      job.status = isTransient(error) ? "RETRYING" : "FAILURE";
+      if (!isTransient(error)) state.lastError = error.message;
+    });
+    return false;
+  }
 }
 
 export async function runRadioCycle({ store, treblo, styleTags, queueTarget }) {
+  const release = store.acquireLock();
+  try {
+    return await runLockedRadioCycle({ store, treblo, styleTags, queueTarget });
+  } finally {
+    release();
+  }
+}
+
+async function runLockedRadioCycle({ store, treblo, styleTags, queueTarget }) {
   assertStyleTags(styleTags);
-  const state = store.load();
+  let state = store.load();
+  // Dry-run placeholders are useful without credentials, but they are not
+  // playable and must not prevent real generations once a key is connected.
+  if (treblo.hasKey) {
+    const planned = state.jobs.filter((job) => job.status === "PLANNED");
+    if (planned.length) {
+      state.jobs = state.jobs.filter((job) => job.status !== "PLANNED");
+      store.save(state);
+    }
+  }
   if (!state.playlist.length) throw new Error("Import a playlist before running the radio worker.");
   if (!state.eligibleArtists.length) throw new Error("No playlist artists passed the strict Wikipedia filter.");
 
-  let ready = readyJobs(state).length;
+  if (treblo.hasKey) {
+    for (const job of pendingJobs(state)) await completeExistingJob({ store, treblo, jobId: job.id });
+    state = store.load();
+  }
+
+  let ready = readySongCount(state);
+  let capacity = ready + pendingJobs(state).length;
   let attempts = 0;
   const maxAttempts = Math.max(state.playlist.length * 2, queueTarget * 4);
-  while (ready < queueTarget && attempts < maxAttempts) {
+  while (capacity < queueTarget && attempts < maxAttempts) {
+    state = store.load();
+    if (!state.playlist.length || !state.eligibleArtists.length) break;
     attempts += 1;
     const track = state.playlist[state.cursor % state.playlist.length];
     state.cursor = (state.cursor + 1) % state.playlist.length;
@@ -116,41 +289,50 @@ export async function runRadioCycle({ store, treblo, styleTags, queueTarget }) {
 
     if (!treblo.hasKey) {
       job.note = "Dry plan only: set TREBLO_API_KEY to submit this generation.";
-      ready += 1;
+      state.jobs.unshift({
+        ...job,
+        id: `${job.id}_song_2`,
+        parentJobId: job.id,
+      });
+      ready += 2;
+      capacity += 2;
       store.save(state);
       continue;
     }
 
     try {
       const created = await treblo.createGeneration({ tags: job.tags, prompt: job.prompt });
-      job.taskId = created.task_id;
-      job.status = "RECEIVED";
-      store.save(state);
-      const result = await treblo.waitForCompletion(job.taskId, (status) => {
-        job.status = status;
-        job.statusHistory.push({ status, at: new Date().toISOString() });
-        store.save(state);
+      updateLiveJob(store, job.id, (liveJob) => {
+        liveJob.taskId = created.task_id;
+        liveJob.status = "RECEIVED";
       });
-      job.status = "SUCCESS";
-      job.audioUrl = result.song_paths?.[0] ?? result.audio_url ?? null;
-      job.lyrics = result.lyrics ?? result.song_lyrics ?? null;
-      job.result = result;
-      ready += 1;
-      store.save(state);
+      capacity += 1;
+      await completeExistingJob({ store, treblo, jobId: job.id });
+      state = store.load();
+      ready = readySongCount(state);
+      capacity = ready + pendingJobs(state).length;
     } catch (error) {
-      if (isArtistRejection(error)) {
-        job.status = "SKIPPED";
-        job.skipReason = "Treblo rejected this artist tag; moving to the next eligible artist.";
-        state.deniedArtists = [...new Set([...state.deniedArtists, artist.name])];
-      } else {
-        job.status = "FAILURE";
-      }
-      job.error = error.message;
-      state.lastError = error.message;
-      store.save(state);
+      updateLiveJob(store, job.id, (liveJob, latest) => {
+        if (isArtistRejection(error)) {
+          liveJob.status = "SKIPPED";
+          liveJob.skipReason = "Treblo rejected this artist tag; moving to the next eligible artist.";
+          latest.deniedArtists = [...new Set([...latest.deniedArtists, artist.name])];
+        } else {
+          liveJob.status = "FAILURE";
+          latest.lastError = error.message;
+        }
+        liveJob.error = error.message;
+      });
+      state = store.load();
+      ready = readySongCount(state);
+      capacity = ready + pendingJobs(state).length;
     }
+  }
+  state = store.load();
+  if (!readySongCount(state) && !pendingJobs(state).length && !state.eligibleArtists.some((artist) => !state.deniedArtists.some((denied) => normalized(denied) === normalized(artist.name)))) {
+    state.lastError = "No eligible artists remain for Treblo generation.";
   }
   state.lastRunAt = new Date().toISOString();
   store.save(state);
-  return { state, created: attempts, ready: readyJobs(state).length };
+  return { state, created: attempts, ready: reportedReadySongCount(state, treblo) };
 }

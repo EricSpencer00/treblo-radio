@@ -8,99 +8,52 @@
   </head>
   <body>
     <header class="site-header">
-      <a class="wordmark" href="/">TREBLO RADIO</a>
-      <nav aria-label="Primary navigation">
-        <a class="active" href="#queue">QUEUE</a>
-        <a href="#import">IMPORT</a>
-      </nav>
-      <div class="header-meta">
-        <span id="track-total">0 TRACKS</span>
-        <span id="worker-state" class="status"><i></i> IDLE</span>
-      </div>
+      <a class="wordmark" href="/">Treblo Radio</a>
+      <span id="worker-state" class="connection"><i></i> Ready</span>
     </header>
 
     <main>
-      <section class="intro">
-        <div>
-          <p class="kicker">PERSONAL RADIO</p>
-          <h1>Your radio</h1>
-        </div>
-        <p class="intro-copy">A queue of original songs built from your playlist.</p>
-      </section>
+      <aside class="artists-panel" aria-labelledby="artists-title">
+        <h1 id="artists-title">Artists</h1>
+        <form id="artist-form" class="artist-entry-form">
+          <label class="sr-only" for="artist-entry">Artist name</label>
+          <input id="artist-entry" class="artist-entry" type="text" placeholder="Add an artist" autocomplete="off" spellcheck="false" autofocus />
+        </form>
+        <p id="artist-message" class="message" role="status" aria-live="polite"></p>
+        <div id="artist-roster" class="artist-roster" aria-live="polite"></div>
 
-      <div class="workspace">
-        <aside id="import" class="import-column">
-          <div class="section-label">IMPORT</div>
-          <p class="column-copy">Use a playlist export or a public playlist URL.</p>
-
-          <form id="import-form" class="import-form">
-            <label class="file-control" for="playlist-file">
-              <span>Choose file</span>
-              <span class="file-name" id="file-name">JSON, CSV, M3U, TXT</span>
-              <input id="playlist-file" name="playlist" type="file" accept=".json,.csv,.tsv,.m3u,.m3u8,.txt" />
-            </label>
-            <label class="field-label" for="provider-url">PLAYLIST URL</label>
-            <input id="provider-url" class="text-input" name="providerUrl" type="url" placeholder="Spotify, Apple Music, or YouTube" autocomplete="off" />
-            <button class="button" type="submit">IMPORT</button>
-          </form>
-          <p id="import-message" class="message" role="status"></p>
-
-          <div class="manual-check">
-            <div class="section-label">MANUAL CHECK</div>
-            <p class="column-copy">Check 1–100 artist names against Wikipedia only.</p>
-            <label class="file-control artist-file-control" for="artist-file">
-              <span>Upload artist list</span>
-              <span class="file-name" id="artist-file-name">TXT or CSV</span>
-              <input id="artist-file" type="file" accept=".txt,.csv,.tsv" />
-            </label>
-            <label class="field-label" for="artist-input">ARTISTS</label>
-            <textarea id="artist-input" class="artist-textarea" rows="5" placeholder="One per line"></textarea>
-            <div class="manual-actions">
-              <button id="check-artists-button" class="button secondary-button" type="submit">CHECK WIKIPEDIA</button>
-              <button id="load-artists-button" class="button" type="button" hidden>USE ELIGIBLE ARTISTS</button>
-            </div>
-            <p id="artist-check-message" class="message" role="status"></p>
-            <div id="manual-results" class="manual-results" aria-live="polite"></div>
+        <details class="secondary-import">
+          <summary>Import a playlist</summary>
+          <div class="secondary-body">
+            <form id="import-form" class="import-form">
+              <label class="file-control" for="playlist-file">Choose a playlist file<input id="playlist-file" name="playlist" type="file" accept=".json,.csv,.tsv,.m3u,.m3u8,.txt" /></label>
+              <input id="provider-url" class="text-input" name="providerUrl" type="url" placeholder="Or paste a playlist link" autocomplete="off" />
+              <button class="button" type="submit">Import</button>
+            </form>
+            <label class="file-control artist-file-control" for="artist-file">Import an artist list<input id="artist-file" type="file" accept=".txt,.csv,.tsv" /></label>
+            <p id="import-message" class="message" role="status"></p>
           </div>
+        </details>
+      </aside>
 
-          <dl class="details">
-            <div><dt>STYLE</dt><dd id="style-tags">—</dd></div>
-            <div><dt>WIKIPEDIA</dt><dd>EXACT TITLE, PRE-2025</dd></div>
-            <div><dt>DENIED</dt><dd id="denied-count">0</dd></div>
-            <div><dt>WORKER</dt><dd id="worker-detail">LOCAL</dd></div>
-          </dl>
-        </aside>
+      <section class="radio-panel" aria-labelledby="on-air-title">
+        <section class="on-air">
+          <p class="eyebrow"><span class="live-dot"></span> On air</p>
+          <h2 id="on-air-title">Ready to play</h2>
+          <p id="on-air-artist" class="on-air-artist">Choose a song to start your station.</p>
+          <audio id="radio-player" controls preload="none"></audio>
+          <button id="play-radio" class="play-button" type="button">Play radio</button>
+        </section>
 
-        <section id="queue" class="queue-column" aria-labelledby="queue-title">
+        <section class="queue" aria-labelledby="queue-title">
           <div class="queue-head">
-            <div>
-              <div class="section-label">QUEUE</div>
-              <h2 id="queue-title">Generated songs</h2>
-            </div>
-            <div class="queue-actions">
-              <span id="queue-count">0 / 3</span>
-              <button id="run-button" class="text-button" type="button">RUN WORKER</button>
-            </div>
+            <h2 id="queue-title">Up next</h2>
+            <button id="run-button" class="text-button" type="button">Make more</button>
           </div>
           <div id="jobs" class="jobs" aria-live="polite"></div>
         </section>
-      </div>
-
-      <section class="artists-section" aria-labelledby="artists-title">
-        <div class="section-label">ARTISTS</div>
-        <div class="artist-head">
-          <h2 id="artists-title">Source index</h2>
-          <span id="artist-count">0 eligible</span>
-        </div>
-        <div id="artists" class="artist-index"></div>
-        <div id="rejected" class="rejected-index"></div>
       </section>
     </main>
-
-    <footer class="site-footer">
-      <span>127.0.0.1</span>
-      <span id="source-summary">NO PLAYLIST</span>
-    </footer>
     <script src="/app.js" type="module"></script>
   </body>
 </html>

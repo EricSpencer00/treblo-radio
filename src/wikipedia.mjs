@@ -26,7 +26,7 @@ export class WikipediaVerifier {
     });
     const data = await requestJson(`${this.apiUrl}?${params}`);
     const page = data.query?.pages?.[0];
-    const exact = page && !page.missing && !page.redirect && page.title === name;
+    const exact = page && !page.missing && !page.redirect && page.title?.toLowerCase() === name.toLowerCase();
     const existedBeforeCutoff = exact && (page.revisions ?? []).some((revision) => revision.timestamp <= this.cutoff);
     const result = existedBeforeCutoff ? {
       title: page.title,
@@ -45,7 +45,7 @@ export async function verifyArtists(artists, verifier) {
   for (const artist of artists) {
     try {
       const article = await verifier.findExactArticle(artist);
-      if (article) eligibleArtists.push({ name: artist, wikipedia: article });
+      if (article) eligibleArtists.push({ name: article.title, inputName: artist, wikipedia: article });
       else rejectedArtists.push({ name: artist, reason: "No exact Wikipedia article present before the cutoff." });
     } catch (error) {
       rejectedArtists.push({ name: artist, reason: `Wikipedia lookup failed: ${error.message}` });

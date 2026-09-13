@@ -4,23 +4,35 @@ function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>'"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char]));
 }
 
+let highlightedArtist = "";
+let addingArtist = false;
+let currentState = null;
+let playableJobs = [];
+let currentJobId = "";
+let radioPlaying = false;
+
+function renderArtists(state) {
+  $("#artist-roster").innerHTML = state.eligibleArtists.length
+    ? state.eligibleArtists.map((artist, index) => `
+      <div class="artist-row${artist.name === highlightedArtist ? " is-entering" : ""}">
+        <span class="artist-number">${String(index + 1).padStart(2, "0")}</span>
+        <span class="artist-name">${escapeHtml(artist.name)}</span>
+        <a href="${escapeHtml(artist.wikipedia.url)}" target="_blank" rel="noreferrer">WIKIPEDIA ↗</a>
+        <button class="remove-artist" type="button" data-artist="${escapeHtml(artist.name)}" aria-label="Remove ${escapeHtml(artist.name)}">REMOVE</button>
+      </div>`).join("")
+    : `<div class="roster-empty">Your accepted artists will appear here.</div>`;
+}
+
 function render(state) {
-  const ready = state.jobs.filter((job) => ["SUCCESS", "PLANNED"].includes(job.status)).length;
-  $("#style-tags").textContent = state.config.styleTags.join("  /  ");
-  $("#artist-count").textContent = `${state.eligibleArtists.length} eligible`;
-  $("#queue-count").textContent = `${ready} / ${state.config.queueTarget}`;
-  $("#track-total").textContent = `${state.playlist.length} TRACKS`;
-  $("#worker-state").innerHTML = `<i></i> ${state.lastError ? "ERROR" : "IDLE"}`;
-  $("#denied-count").textContent = state.deniedArtists.length;
-  $("#worker-detail").textContent = state.config.hasTrebloKey ? "API CONNECTED" : "DRY PLAN";
-  $("#source-summary").textContent = state.source ? String(state.source).toUpperCase() : "NO PLAYLIST";
+  currentState = state;
+  playableJobs = state.jobs
+    .filter((job) => job.audioUrl && job.status === "SUCCESS" && !job.playedAt)
+    .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)) || String(left.id).localeCompare(String(right.id)));
+  $("#worker-state").innerHTML = `<i></i> ${state.lastError && !playableJobs.length ? "Needs attention" : "Ready"}`;
+  renderArtists(state);
 
-  const artists = state.eligibleArtists.map((artist) => `<a class="artist-pill" href="${escapeHtml(artist.wikipedia.url)}" target="_blank" rel="noreferrer">${escapeHtml(artist.wikipedia.title)}</a>`).join("");
-  $("#artists").innerHTML = artists || `<span class="empty">Import a playlist to build the artist index.</span>`;
-  const rejected = state.rejectedArtists.map((artist) => `${escapeHtml(artist.name)} — ${escapeHtml(artist.reason)}`).join("<br />");
-  $("#rejected").innerHTML = rejected ? `<span class="label">FILTERED OUT</span><br />${rejected}` : "";
-
-  $("#jobs").innerHTML = state.jobs.length ? state.jobs.map((job, index) => `
+  const upcoming = state.jobs.filter((job) => !job.playedAt && job.status !== "SKIPPED" && (job.audioUrl || ["QUEUED", "RECEIVED", "GENERATING", "GENERATING_STREAMING_READY", "RETRYING"].includes(job.status)));
+  $("#jobs").innerHTML = upcoming.length ? upcoming.map((job, index) => `
     <article class="job">
       <span class="job-index">${String(index + 1).padStart(2, "0")}</span>
       <div>
@@ -28,97 +40,184 @@ function render(state) {
       </div>
       <div class="job-meta">${escapeHtml(job.artist)}</div>
       <div class="job-tags">${job.tags.map(escapeHtml).join("<br />")}</div>
-      <div class="job-status">${escapeHtml(job.status)}</div>
+      <div class="job-status">${escapeHtml(job.status === "SUCCESS" ? "Ready" : "Making")}</div>
       ${job.audioUrl ? `<audio controls preload="none" src="${escapeHtml(job.audioUrl)}"></audio>` : ""}
       ${job.lyrics ? `<details class="lyrics"><summary>VIEW LYRICS</summary><pre>${escapeHtml(typeof job.lyrics === "string" ? job.lyrics : JSON.stringify(job.lyrics, null, 2))}</pre></details>` : ""}
-    </article>`).join("") : `<div class="empty">No generated songs yet. Your next cycle will appear here.</div>`;
+    </article>`).join("") : `<div class="empty">Your next song will appear here.</div>`;
+  const currentJob = playableJobs.find((job) => job.id === currentJobId);
+  if (radioPlaying && currentJob) updateNowPlaying(currentJob);
+}
+
+$("#artist-roster").addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-artist]");
+  if (!button) return;
+  button.disabled = true;
+  const response = await fetch("/api/remove-artist", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ artist: button.dataset.artist }) });
+  const payload = await response.json();
+  if (payload.ok && payload.removed) await refresh();
+});
+
+function updateNowPlaying(job) {
+  $("#on-air-title").textContent = job.sourceTrack?.title || "Untitled transmission";
+  $("#on-air-artist").textContent = `${job.artist} · generated in real time`;
+  const player = $("#radio-player");
+  if (player.dataset.jobId !== job.id) {
+    player.dataset.jobId = job.id;
+    player.src = job.audioUrl;
+    player.load();
+  }
+}
+
+async function startJob(job) {
+  currentJobId = job.id;
+  updateNowPlaying(job);
+  $("#play-radio").textContent = "Playing";
+  await $("#radio-player").play();
+}
+
+async function refillRadio() {
+  const response = await fetch("/api/run", { method: "POST" });
+  if (response.status === 409) return;
+  const payload = await response.json();
+  if (!payload.ok) throw new Error(payload.error || "Could not make the next track.");
+}
+
+async function playRadio() {
+  if (!playableJobs.length && currentState?.playlist.length) {
+    $("#play-radio").textContent = "GENERATING...";
+    await refillRadio();
+    await new Promise((resolve) => setTimeout(resolve, 900));
+    await refresh();
+  }
+  if (!playableJobs.length) throw new Error("Add an artist and connect Treblo to generate a station.");
+  radioPlaying = true;
+  await startJob(playableJobs.find((job) => job.id === currentJobId) ?? playableJobs[0]);
 }
 
 async function refresh() {
   const response = await fetch("/api/state");
   render(await response.json());
+  if (radioPlaying && !currentJobId && playableJobs.length) await startJob(playableJobs[0]);
 }
+
+function setMessage(element, text, isError = false) {
+  element.textContent = text;
+  element.classList.toggle("is-error", isError);
+}
+
+$("#artist-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (addingArtist) return;
+  const input = $("#artist-entry");
+  const message = $("#artist-message");
+  const artist = input.value.trim();
+  if (!artist) return;
+
+  addingArtist = true;
+  input.disabled = true;
+  input.value = "";
+  setMessage(message, `CHECKING ${artist.toUpperCase()}...`);
+  try {
+    const response = await fetch("/api/add-artist", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ artist }),
+    });
+    const payload = await response.json();
+    if (!payload.ok) {
+      setMessage(message, payload.error, true);
+    } else if (payload.added) {
+      highlightedArtist = payload.artist.name;
+      setMessage(message, `${payload.artist.name} ADDED`);
+      await refresh();
+      window.setTimeout(() => { highlightedArtist = ""; }, 500);
+    } else if (payload.duplicate) {
+      setMessage(message, `${payload.artist.name} IS ALREADY IN YOUR RADIO`);
+    } else {
+      setMessage(message, `${artist} WASN’T ADDED. ${payload.rejected?.reason ?? "No eligible Wikipedia article."}`, true);
+    }
+  } catch (error) {
+    setMessage(message, error.message, true);
+  } finally {
+    addingArtist = false;
+    input.disabled = false;
+    input.focus();
+  }
+});
 
 $("#import-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const message = $("#import-message");
-  message.textContent = "Checking playlist and artist index...";
+  setMessage(message, "CHECKING PLAYLIST...");
   const response = await fetch("/api/import", { method: "POST", body: new FormData(event.currentTarget) });
   const payload = await response.json();
-  message.textContent = payload.ok ? `${payload.trackCount} tracks loaded, ${payload.eligibleArtists.length} artists eligible.` : payload.error;
-  if (payload.ok) await refresh();
-});
-
-$("#check-artists-button").addEventListener("click", async (event) => {
-  event.preventDefault();
-  const button = event.currentTarget;
-  const message = $("#artist-check-message");
-  const results = $("#manual-results");
-  button.disabled = true;
-  button.textContent = "CHECKING...";
-  message.textContent = "";
-  results.innerHTML = "";
-  $("#load-artists-button").hidden = true;
-  const response = await fetch("/api/check-artists", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ artists: $("#artist-input").value }),
-  });
-  const payload = await response.json();
   if (!payload.ok) {
-    message.textContent = payload.error;
-  } else {
-    message.textContent = `${payload.eligibleArtists.length} eligible, ${payload.rejectedArtists.length} rejected.`;
-    $("#load-artists-button").hidden = payload.eligibleArtists.length === 0;
-    const eligible = new Map(payload.eligibleArtists.map((artist) => [artist.name, artist]));
-    const rejected = new Map(payload.rejectedArtists.map((artist) => [artist.name, artist]));
-    results.innerHTML = payload.artists.map((artist) => {
-      const pass = eligible.get(artist);
-      const fail = rejected.get(artist);
-      return `<div class="manual-result"><span>${escapeHtml(artist)}</span>${pass ? `<a class="pass" href="${escapeHtml(pass.wikipedia.url)}" target="_blank" rel="noreferrer">ELIGIBLE ↗</a>` : `<span class="fail">${escapeHtml(fail?.reason ?? "REJECTED")}</span>`}</div>`;
-    }).join("");
+    setMessage(message, payload.error, true);
+    return;
   }
-  button.disabled = false;
-  button.textContent = "CHECK WIKIPEDIA";
-});
-
-$("#load-artists-button").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  const message = $("#artist-check-message");
-  button.disabled = true;
-  button.textContent = "LOADING...";
-  const response = await fetch("/api/load-artists", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ artists: $("#artist-input").value }),
-  });
-  const payload = await response.json();
-  message.textContent = payload.ok
-    ? `${payload.trackCount} artist seeds loaded. Run the worker to fill the queue.`
-    : payload.error;
-  if (payload.ok) await refresh();
-  button.disabled = false;
-  button.textContent = "USE ELIGIBLE ARTISTS";
+  setMessage(message, `${payload.trackCount} tracks loaded, ${payload.eligibleArtists.length} artists accepted.`);
+  await refresh();
 });
 
 $("#artist-file").addEventListener("change", async (event) => {
   const file = event.target.files?.[0];
   if (!file) return;
-  $("#artist-file-name").textContent = file.name;
-  $("#artist-input").value = await file.text();
+  const message = $("#import-message");
+  setMessage(message, `CHECKING ${file.name.toUpperCase()}...`);
+  try {
+    const response = await fetch("/api/load-artists", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ artists: await file.text() }),
+    });
+    const payload = await response.json();
+    if (!payload.ok) {
+      setMessage(message, payload.error, true);
+      return;
+    }
+    setMessage(message, `${payload.trackCount} artists loaded from ${file.name}.`);
+    await refresh();
+  } catch (error) {
+    setMessage(message, error.message, true);
+  }
 });
 
 $("#run-button").addEventListener("click", async () => {
   const button = $("#run-button");
   button.disabled = true;
-  button.textContent = "STARTING...";
-  await fetch("/api/run", { method: "POST" });
-  setTimeout(async () => { await refresh(); button.disabled = false; button.textContent = "RUN WORKER"; }, 700);
+  button.textContent = "FILLING...";
+  const response = await fetch("/api/run", { method: "POST" });
+  const payload = await response.json();
+  if (!payload.ok) $("#worker-state").innerHTML = `<i></i> Needs attention`;
+  await new Promise((resolve) => window.setTimeout(resolve, 700));
+  await refresh();
+  button.disabled = false;
+  button.textContent = "Make more";
 });
 
-$("#playlist-file").addEventListener("change", (event) => {
-  $("#file-name").textContent = event.target.files?.[0]?.name ?? "JSON, CSV, M3U, TXT";
+$("#play-radio").addEventListener("click", async () => {
+  try { await playRadio(); } catch (error) {
+    $("#on-air-artist").textContent = error.message;
+    $("#play-radio").textContent = "Play radio";
+  }
+});
+
+$("#radio-player").addEventListener("ended", async () => {
+  const finishedJobId = currentJobId;
+  currentJobId = "";
+  if (finishedJobId) {
+    await fetch("/api/mark-played", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jobId: finishedJobId }),
+    });
+  }
+  await refresh();
+  const refill = refillRadio();
+  if (playableJobs.length) await startJob(playableJobs[0]);
+  else $("#on-air-artist").textContent = "Making the next track.";
+  await refill;
 });
 
 await refresh();
-setInterval(refresh, 5000);
+window.setInterval(refresh, 5000);

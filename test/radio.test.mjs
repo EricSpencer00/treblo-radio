@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { parsePlaylistText } from "../src/providers/playlist.mjs";
 import { createStore } from "../src/store.mjs";
-import { buildGenerationTags, buildOriginalPrompt, loadManualArtists, prepareRadio, runRadioCycle } from "../src/radio.mjs";
+import { addManualArtist, buildGenerationTags, buildOriginalPrompt, loadManualArtists, markSongPlayed, prepareRadio, removeArtist, runRadioCycle } from "../src/radio.mjs";
 import { TrebloClient } from "../src/treblo.mjs";
 
 test("parses Spotify-like JSON exports", () => {
@@ -73,13 +73,61 @@ test("manual artist lists are capped at 100 unique names", async () => {
 test("manual eligible artists can become a radio source", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
   const store = createStore(dataDir);
-  const verifier = { findExactArticle: async (name) => name === "Yeat"
+  const verifier = { findExactArticle: async (name) => name.toLowerCase() === "yeat"
     ? { title: name, pageId: 1, url: "https://en.wikipedia.org/wiki/Yeat" }
     : null };
   const result = await loadManualArtists({ store, verifier, input: "Yeat\nNot An Artist" });
   assert.deepEqual(result.state.eligibleArtists.map((artist) => artist.name), ["Yeat"]);
   assert.equal(result.state.playlist[0].title, "Yeat radio seed");
   assert.equal(result.state.source, "Manual artist list");
+});
+
+test("manual artist entry verifies and appends one radio source", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
+  const store = createStore(dataDir);
+  const verifier = { findExactArticle: async (name) => name.toLowerCase() === "yeat"
+    ? { title: "Yeat", pageId: 1, url: "https://en.wikipedia.org/wiki/Yeat" }
+    : null };
+  const result = await addManualArtist({ store, verifier, input: "yeat" });
+  assert.equal(result.added, true);
+  assert.equal(result.artist.name, "Yeat");
+  assert.equal(store.load().playlist.length, 1);
+});
+
+test("artists can be removed from the active radio", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
+  const store = createStore(dataDir);
+  const verifier = { findExactArticle: async (name) => ({ title: name, pageId: name, url: "https://example.test" }) };
+  await prepareRadio({ store, verifier, source: "fixture", tracks: [{ artist: "Yeat", title: "seed" }, { artist: "Other", title: "seed" }] });
+  const result = removeArtist({ store, name: "yeat" });
+  assert.equal(result.removed, true);
+  assert.deepEqual(store.load().eligibleArtists.map((artist) => artist.name), ["Other"]);
+  assert.deepEqual(store.load().playlist.map((track) => track.artist), ["Other"]);
+});
+
+test("removing an artist also removes their generated songs", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
+  const store = createStore(dataDir);
+  const verifier = { findExactArticle: async (name) => ({ title: name, pageId: name, url: "https://example.test" }) };
+  await prepareRadio({ store, verifier, source: "fixture", tracks: [{ artist: "Yeat", title: "seed" }, { artist: "Other", title: "seed" }] });
+  const state = store.load();
+  state.jobs = [
+    { id: "yeat-song", artist: "Yeat", sourceTrack: { artist: "Yeat" }, status: "SUCCESS", audioUrl: "https://cdn.example/yeat.mp3" },
+    { id: "other-song", artist: "Other", sourceTrack: { artist: "Other" }, status: "SUCCESS", audioUrl: "https://cdn.example/other.mp3" },
+  ];
+  store.save(state);
+  removeArtist({ store, name: "YEAT" });
+  assert.deepEqual(store.load().jobs.map((job) => job.id), ["other-song"]);
+});
+
+test("played songs leave the active radio queue", () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
+  const store = createStore(dataDir);
+  const state = store.load();
+  state.jobs = [{ id: "song-1", status: "SUCCESS", audioUrl: "https://cdn.example/one.mp3" }];
+  store.save(state);
+  const result = markSongPlayed({ store, jobId: "song-1" });
+  assert.ok(result.job.playedAt);
 });
 
 test("a Treblo artist denial skips that artist and advances", async () => {
@@ -112,4 +160,45 @@ test("a Treblo artist denial skips that artist and advances", async () => {
   assert.equal(store.load().deniedArtists[0], "Artist A");
   assert.equal(store.load().jobs.some((job) => job.status === "SKIPPED"), true);
   assert.equal(store.load().jobs.some((job) => job.artist === "Artist B" && job.status === "SUCCESS"), true);
+});
+
+test("one Treblo generation adds every returned song to the queue", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
+  const store = createStore(dataDir);
+  const verifier = { findExactArticle: async (name) => ({ title: name, pageId: name, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(name)}` }) };
+  await prepareRadio({
+    store,
+    verifier,
+    source: "fixture",
+    tracks: [{ id: "a", artist: "Artist A", title: "First", source: "upload" }],
+  });
+  const treblo = {
+    hasKey: true,
+    createGeneration: async () => ({ task_id: "task-a" }),
+    waitForCompletion: async () => ({
+      song_paths: ["https://cdn.example/one.mp3", "https://cdn.example/two.mp3"],
+      lyrics: ["first lyrics", "second lyrics"],
+    }),
+  };
+  const result = await runRadioCycle({ store, treblo, styleTags: ["folk", "warm"], queueTarget: 2 });
+  const jobs = store.load().jobs;
+  assert.equal(result.created, 1);
+  assert.equal(result.ready, 2);
+  assert.deepEqual(jobs.map((job) => job.audioUrl).sort(), ["https://cdn.example/one.mp3", "https://cdn.example/two.mp3"]);
+  assert.equal(jobs.find((job) => job.audioUrl.endsWith("two.mp3")).parentJobId !== undefined, true);
+});
+
+test("an invalid audio result does not count as a ready song", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "treblo-radio-"));
+  const store = createStore(dataDir);
+  const verifier = { findExactArticle: async (name) => ({ title: name, pageId: name, url: "https://example.test" }) };
+  await prepareRadio({ store, verifier, source: "fixture", tracks: [{ artist: "Artist A", title: "First" }] });
+  const treblo = {
+    hasKey: true,
+    createGeneration: async () => ({ task_id: "task-a" }),
+    waitForCompletion: async () => ({ song_paths: ["", null] }),
+  };
+  const result = await runRadioCycle({ store, treblo, styleTags: ["folk", "warm"], queueTarget: 1 });
+  assert.equal(result.ready, 0);
+  assert.equal(store.load().jobs.some((job) => job.status === "FAILURE"), true);
 });
