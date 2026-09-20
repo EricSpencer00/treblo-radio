@@ -1,3 +1,5 @@
+import { listPlayableJobs, waitForNextPlayable } from "./radio-playback.mjs";
+
 const $ = (selector) => document.querySelector(selector);
 
 function escapeHtml(value) {
@@ -25,9 +27,7 @@ function renderArtists(state) {
 
 function render(state) {
   currentState = state;
-  playableJobs = state.jobs
-    .filter((job) => job.audioUrl && job.status === "SUCCESS" && !job.playedAt)
-    .sort((left, right) => String(left.createdAt).localeCompare(String(right.createdAt)) || String(left.id).localeCompare(String(right.id)));
+  playableJobs = listPlayableJobs(state);
   $("#worker-state").innerHTML = `<i></i> ${state.lastError && !playableJobs.length ? "Needs attention" : "Ready"}`;
   renderArtists(state);
 
@@ -83,21 +83,31 @@ async function refillRadio() {
 }
 
 async function playRadio() {
-  if (!playableJobs.length && currentState?.playlist.length) {
-    $("#play-radio").textContent = "GENERATING...";
-    await refillRadio();
-    await new Promise((resolve) => setTimeout(resolve, 900));
-    await refresh();
-  }
-  if (!playableJobs.length) throw new Error("Add an artist and connect Treblo to generate a station.");
+  if (!currentState?.playlist.length) throw new Error("Add an artist and connect Treblo to generate a station.");
   radioPlaying = true;
-  await startJob(playableJobs.find((job) => job.id === currentJobId) ?? playableJobs[0]);
+  if (currentJobId) {
+    const currentJob = playableJobs.find((job) => job.id === currentJobId);
+    if (currentJob) {
+      await startJob(currentJob);
+      return;
+    }
+    currentJobId = "";
+  }
+  $("#play-radio").textContent = "GENERATING...";
+  const job = await waitForNextPlayable({
+    initialState: currentState,
+    refill: refillRadio,
+    refresh,
+    sleep: (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds)),
+  });
+  await startJob(job);
 }
 
 async function refresh() {
   const response = await fetch("/api/state");
-  render(await response.json());
-  if (radioPlaying && !currentJobId && playableJobs.length) await startJob(playableJobs[0]);
+  const state = await response.json();
+  render(state);
+  return state;
 }
 
 function setMessage(element, text, isError = false) {
@@ -197,6 +207,7 @@ $("#run-button").addEventListener("click", async () => {
 
 $("#play-radio").addEventListener("click", async () => {
   try { await playRadio(); } catch (error) {
+    radioPlaying = false;
     $("#on-air-artist").textContent = error.message;
     $("#play-radio").textContent = "Play radio";
   }
@@ -213,10 +224,23 @@ $("#radio-player").addEventListener("ended", async () => {
     });
   }
   await refresh();
-  const refill = refillRadio();
-  if (playableJobs.length) await startJob(playableJobs[0]);
-  else $("#on-air-artist").textContent = "Making the next track.";
-  await refill;
+  $("#play-radio").textContent = "GENERATING...";
+  $("#on-air-artist").textContent = "Making the next track.";
+  try {
+    const job = await waitForNextPlayable({
+      initialState: currentState,
+      excludedJobId: finishedJobId,
+      refill: refillRadio,
+      refresh,
+      sleep: (milliseconds) => new Promise((resolve) => window.setTimeout(resolve, milliseconds)),
+      prefetch: true,
+    });
+    await startJob(job);
+  } catch (error) {
+    radioPlaying = false;
+    $("#play-radio").textContent = "Play radio";
+    $("#on-air-artist").textContent = error.message;
+  }
 });
 
 await refresh();
