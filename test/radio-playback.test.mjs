@@ -31,9 +31,22 @@ test("playback can prefetch while handing off to an already-ready song", async (
     refresh: async () => ({ jobs: [] }),
     prefetch: true,
   });
+  await new Promise((resolve) => setImmediate(resolve));
 
   assert.equal(result.id, "next");
   assert.equal(refills, 1);
+});
+
+test("prefetch failures do not interrupt a ready handoff", async () => {
+  const result = await waitForNextPlayable({
+    initialState: { jobs: [job("next")] },
+    refill: async () => { throw new Error("worker unavailable"); },
+    refresh: async () => ({ jobs: [] }),
+    prefetch: true,
+  });
+
+  assert.equal(result.id, "next");
+  await new Promise((resolve) => setImmediate(resolve));
 });
 
 test("playback waits for an asynchronous refill before starting the next song", async () => {
@@ -58,4 +71,47 @@ test("playback waits for an asynchronous refill before starting the next song", 
 
   assert.equal(result.id, "next");
   assert.deepEqual(events, ["refill", "refresh-1", "wait", "refresh-2"]);
+});
+
+test("playback ignores a stale error while the new refill is running", async () => {
+  let refreshCount = 0;
+  const result = await waitForNextPlayable({
+    initialState: {
+      jobs: [],
+      lastError: "previous worker failure",
+      lastRunAt: "before",
+      config: { hasTrebloKey: true, pollTimeoutMs: 3_000 },
+    },
+    refill: async () => {},
+    refresh: async () => {
+      refreshCount += 1;
+      return refreshCount === 1
+        ? { jobs: [], running: true, lastError: "previous worker failure", lastRunAt: "before" }
+        : { jobs: [job("next")], running: false, lastError: null, lastRunAt: "after" };
+    },
+    sleep: async () => {},
+    maxAttempts: 1,
+    intervalMs: 1_000,
+  });
+
+  assert.equal(result.id, "next");
+  assert.equal(refreshCount, 2);
+});
+
+test("playback honors the configured generation timeout for slow refills", async () => {
+  let refreshCount = 0;
+  const result = await waitForNextPlayable({
+    initialState: { jobs: [], config: { hasTrebloKey: true, pollTimeoutMs: 3_000 } },
+    refill: async () => {},
+    refresh: async () => {
+      refreshCount += 1;
+      return refreshCount === 3 ? { jobs: [job("slow")] } : { jobs: [], running: true };
+    },
+    sleep: async () => {},
+    maxAttempts: 1,
+    intervalMs: 1_000,
+  });
+
+  assert.equal(result.id, "slow");
+  assert.equal(refreshCount, 3);
 });

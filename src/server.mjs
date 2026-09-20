@@ -68,9 +68,11 @@ async function handle(req, res) {
     const state = store.load();
     return send(res, 200, {
       ...state,
+      running,
       config: {
         styleTags: config.styleTags,
         queueTarget: config.queueTarget,
+        pollTimeoutMs: config.pollTimeoutMs,
         hasTrebloKey: treblo.hasKey,
         providerKeys: {
           spotify: Boolean(config.spotifyAccessToken),
