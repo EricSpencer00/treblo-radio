@@ -1,4 +1,6 @@
-.env
+.env*
 .data/
 node_modules/
+target/
+src-tauri/gen/
 .DS_Store

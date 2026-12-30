@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Treblo Radio</title>
+    <link rel="icon" href="icon.png" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <div class="disc" id="disc">
+        <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+          <circle cx="100" cy="100" r="97" />
+          <circle id="progress" cx="100" cy="100" r="97" pathLength="1" />
+        </svg>
+        <button id="play" class="center" aria-label="Play">
+          <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+          <svg class="i-pause" viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2" /><rect x="14" y="4" width="4.5" height="16" rx="1.2" /></svg>
+        </button>
+      </div>
+
+      <h1 id="title" aria-live="polite"></h1>
+      <p id="error" role="alert" hidden></p>
+
+      <form id="key-form" hidden>
+        <input id="key-first" type="password" placeholder="Treblo API key" aria-label="Treblo API key" autocomplete="off" />
+        <button>Save</button>
+        <p id="promise" hidden>Your key goes only to Treblo. Pretty promise! (<a href="https://github.com/EricSpencer00/treblo-radio" target="_blank" rel="noopener">source</a>)</p>
+      </form>
+
+      <div id="controls" class="controls">
+        <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume" />
+        <button id="skip" aria-label="Skip"><svg viewBox="0 0 24 24"><path d="M5 5v14a.8.8 0 0 0 1.2.7L17 12.7V19h2.5V5H17v6.3L6.2 4.3A.8.8 0 0 0 5 5z" /></svg></button>
+      </div>
+
+      <div id="styles" class="chips"></div>
+    </main>
+
+    <footer>
+      <label>Sleep
+        <select id="sleep">
+          <option value="30">30 min</option>
+          <option value="60">1 hr</option>
+          <option value="120">2 hr</option>
+          <option value="240">4 hr</option>
+          <option value="0">Off</option>
+        </select>
+      </label>
+      <button id="open-settings">Settings</button>
+    </footer>
+
+    <dialog id="settings" aria-label="Settings">
+      <form method="dialog">
+        <fieldset class="segments">
+          <legend>Lyrics</legend>
+          <label><input type="radio" name="words" value="auto" />Auto</label>
+          <label><input type="radio" name="words" value="mine" />Mine</label>
+          <label><input type="radio" name="words" value="none" />None</label>
+        </fieldset>
+        <textarea name="lyrics" rows="6" aria-label="Lyrics" placeholder="[Verse]"></textarea>
+        <label class="stack" id="prompt-row">Prompt<textarea name="prompt" rows="2"></textarea></label>
+        <div class="stack">Avoid<div id="exclude" class="chips"></div></div>
+        <label id="exclude-strength">Avoid strength<input type="range" name="excludeStrength" min="1" max="5" step="0.5" /></label>
+        <label>Length
+          <select name="length">
+            <option value="">Any</option>
+            <option value="clip">Clip</option>
+            <option value="60-120">1–2 min</option>
+            <option value="120-180">2–3 min</option>
+            <option value="180-300">3–5 min</option>
+          </select>
+        </label>
+        <label>Sound
+          <select name="variant">
+            <option value="">Standard</option>
+            <option value="s-punchy">Punchy</option>
+            <option value="s-smooth">Smooth</option>
+            <option value="s-squishy">Squishy</option>
+          </select>
+        </label>
+        <fieldset class="segments" id="follow">
+          <legend>Follow</legend>
+          <label><input type="radio" name="follow" value="styles" />Styles</label>
+          <label><input type="radio" name="follow" value="prompt" />Prompt</label>
+        </fieldset>
+        <label>Strength<input type="range" name="strength" min="1.5" max="5" step="0.5" /></label>
+        <hr />
+        <label>Crossfade<input type="range" name="crossfade" min="0" max="12" step="1" /></label>
+        <label>API key<input type="password" name="key" autocomplete="off" /></label>
+        <div class="row"><span>Credits</span><span id="credits">–</span></div>
+        <button class="done">Done</button>
+      </form>
+    </dialog>
+  </body>
+</html>

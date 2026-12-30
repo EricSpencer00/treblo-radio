@@ -1,19 +1,15 @@
 {
   "name": "treblo-radio",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "Local playlist-to-Treblo radio worker with a small control panel.",
   "type": "module",
-  "engines": {
-    "node": ">=20"
-  },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/server.mjs",
-    "radio": "node --env-file-if-exists=.env src/worker.mjs",
-    "chrome:login": "node --env-file-if-exists=.env scripts/chrome-login.mjs",
+    "app": "tauri dev",
+    "build": "tauri build",
+    "web": "python3 -m http.server 4173 -d web",
     "test": "node --test"
   },
-  "dependencies": {
-    "selenium-webdriver": "^4.35.0"
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
   }
 }
