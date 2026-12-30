@@ -48,7 +48,7 @@ function rig(over = {}, saved = []) {
   return r;
 }
 
-test("streams the first song, keeps exactly one ahead, cuts where the music ends", async () => {
+test("streams the first song, keeps exactly one ahead, starts the next when it goes silent", async () => {
   const r = rig();
   await r.station.play();
   assert.equal(r.made.length, 1);
@@ -62,9 +62,9 @@ test("streams the first song, keeps exactly one ahead, cuts where the music ends
   r.player.time = 168;
   r.station.onTime();
   assert.equal(r.plays.length, 1);
-  r.player.time = 169.2;
+  r.player.time = 169.9;
   r.station.onTime();
-  assert.deepEqual(r.plays[1], ["cdn/t2", { fade: 1.5, at: 0.5 }]);
+  assert.deepEqual(r.plays[1], ["cdn/t2", { fade: 0.2, at: 0.5 }]);
   await r.station.tick();
   assert.equal(r.made.length, 3);
 });
@@ -161,11 +161,28 @@ test("makes as many songs ahead as asked, and no more", async () => {
   assert.equal(r.station.current.task, last);
 });
 
-test("cue points skip a quiet head and tail", () => {
-  const rate = 1000;
-  const s = Float32Array.from({ length: 60 * rate }, (_, i) => (i > 2 * rate && i < 52 * rate ? 0.5 : 0.001) * (i % 2 ? 1 : -1));
-  const cue = cuePoints(s, rate);
-  assert.ok(Math.abs(cue.in - 1.95) < 0.1 && Math.abs(cue.out - 52) < 0.1, JSON.stringify(cue));
+const tone = (seconds, level) => Float32Array.from({ length: seconds * 1000 }, (_, i) => level(i / 1000) * (i % 2 ? 1 : -1));
+
+test("fade-outs play in full; only silence is skipped", () => {
+  const cue = cuePoints(tone(60, (t) => (t < 2 || t > 55 ? 0 : t < 40 ? 0.5 : 0.5 * (1 - (t - 40) / 15))), 1000);
+  assert.ok(Math.abs(cue.in - 1.95) < 0.1 && cue.out > 54 && cue.out < 55.1, JSON.stringify(cue));
+  assert.equal(cue.abrupt, false);
+  assert.equal(cuePoints(tone(30, () => 0.5), 1000).abrupt, true);
+});
+
+test("a song that stops dead is faded out before the next starts", async () => {
+  const r = rig();
+  r.status = "SUCCESS";
+  await r.station.play();
+  for (let i = 0; i < 3; i++) await r.station.tick();
+  r.station.current.cue = { in: 0, out: 170, abrupt: true };
+  r.player.time = 160;
+  r.station.onTime();
+  assert.ok(!r.faded);
+  r.player.time = 166.5;
+  r.station.onTime();
+  assert.ok(r.faded);
+  assert.equal(r.plays.length, 1);
 });
 
 test("lyric lines take their times from the flat word list", () => {

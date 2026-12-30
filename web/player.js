@@ -1,6 +1,6 @@
 const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 
-// Trims quiet heads and tails, measured against the song's own loudness.
+// Finds where sound starts and stops, so only silence is skipped and fade-outs play in full.
 export function cuePoints(samples, rate) {
   const step = Math.round(rate / 20);
   const levels = [];
@@ -11,9 +11,13 @@ export function cuePoints(samples, rate) {
   }
   const loud = levels.toSorted((x, y) => x - y)[Math.floor(levels.length * 0.75)];
   const length = samples.length / rate;
-  const first = levels.findIndex((l) => l > loud * 0.15) / 20;
-  const last = (levels.findLastIndex((l) => l > loud * 0.25) + 1) / 20;
-  return { in: Math.min(8, Math.max(0, first - 0.05)), out: Math.max(length - 15, last) };
+  const audible = (l) => l > loud * 0.02;
+  const first = Math.max(0, levels.findIndex(audible)) / 20;
+  const out = (levels.findLastIndex(audible) + 1) / 20;
+  // Some songs stop dead at full volume when their file runs out.
+  const tail = levels.slice(-10);
+  const abrupt = length - out < 0.3 && tail.reduce((x, y) => x + y, 0) / tail.length > loud * 0.4;
+  return { in: Math.max(0, first - 0.05), out, abrupt };
 }
 
 // Two decks with plain element volume. Web Audio plays Treblo's live streams silently in WebKit.

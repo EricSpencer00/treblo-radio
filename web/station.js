@@ -2,7 +2,8 @@ import { songRequest, songTitle, streamUrl } from "./treblo.js";
 
 const WEEK = 6.5 * 24 * 3600e3; // Treblo deletes songs after 7 days.
 const SLEEP_FADE = 10;
-const OVERLAP = 1;
+const LEAD = 0.2;
+const ENDING = 4;
 const STREAMABLE = ["GENERATING_STREAMING_READY", "DECOMPRESSING", "SAVING", "SUCCESS"];
 const TYPICAL = { start: 20e3, length: 150 };
 
@@ -66,6 +67,7 @@ export class Station {
     this.setSleep(this.settings().sleep);
     this.player.resume();
     this.player.fadeIn();
+    if (this.current) this.current.ending = false;
     // A stream dies 150 seconds after its song finishes, so resume from the file.
     if (this.current?.streaming && this.current.url) this.switchToFile();
     this.changed();
@@ -105,7 +107,7 @@ export class Station {
     return true;
   }
 
-  // Seconds until the song musically ends, which is often before its file does.
+  // Seconds until the song goes silent, which is often before its file ends.
   remaining() {
     if (!this.current) return 0;
     const length = this.current.cue?.out ?? this.player.duration;
@@ -122,7 +124,12 @@ export class Station {
     if (this.fading) { this.fading = false; this.player.fadeIn(); }
     const left = this.remaining();
     if (left < 30 && this.queue[0]?.url) this.player.cue(this.queue[0].url);
-    if (this.current && left <= OVERLAP) this.next(OVERLAP * 1.5);
+    if (this.current?.cue?.abrupt && this.current.ending !== left <= ENDING) {
+      if (left <= ENDING) this.player.fadeOut(left);
+      else if (this.current.ending) this.player.fadeIn();
+      this.current.ending = left <= ENDING;
+    }
+    if (this.current && left <= LEAD) this.next(LEAD);
   }
 
   onEnd() {
