@@ -5,9 +5,10 @@ const SLEEP_FADE = 10;
 
 // Keeps one song ahead of the one playing, and only while the radio is on.
 export class Station {
-  constructor({ client, player, settings, saved = [], save = () => {}, onChange = () => {}, now = Date.now, uuid = () => crypto.randomUUID() }) {
+  constructor({ client, player, settings, saved = [], played = [], save = () => {}, onChange = () => {}, now = Date.now, uuid = () => crypto.randomUUID() }) {
     Object.assign(this, { client, player, settings, save, onChange, now, uuid });
     this.queue = saved.filter((s) => now() - s.made < WEEK);
+    this.played = played.filter((s) => now() - s.made < WEEK);
     this.current = null;
     this.on = false;
     this.error = null;
@@ -15,8 +16,31 @@ export class Station {
   }
 
   changed() {
-    this.save([this.current, ...this.queue].filter(Boolean));
+    this.save([this.current, ...this.queue].filter(Boolean), this.played);
     this.onChange();
+  }
+
+  // Played songs stay on Treblo; only the id and title are kept here.
+  setCurrent(song) {
+    const past = this.current;
+    this.current = song;
+    if (past?.title) this.played.unshift({ task: past.task, title: past.title, styles: past.styles, made: past.made });
+    this.played = this.played.filter((s, i, all) => s.task !== song?.task && all.findIndex((o) => o.task === s.task) === i);
+  }
+
+  async replay(task) {
+    const song = this.played.find((s) => s.task === task);
+    try {
+      const url = (await this.client.song(task)).song_paths[0];
+      this.setCurrent({ ...song, url });
+      this.player.play(url, { fade: this.on ? 1 : 0 });
+      this.changed();
+    } catch (e) {
+      if (e.status === 404) this.played = this.played.filter((s) => s !== song);
+      else this.error = { message: e.message, status: 0 };
+      return this.changed();
+    }
+    if (!this.on) return this.play();
   }
 
   setSleep(minutes) { this.sleepAt = minutes && this.on ? this.now() + minutes * 60e3 : 0; }
@@ -44,7 +68,7 @@ export class Station {
 
   skip() {
     if (!this.on || !this.current) return;
-    if (!this.next(1)) { this.player.stop(1); this.current = null; }
+    if (!this.next(1)) { this.player.stop(1); this.setCurrent(null); }
     this.changed();
     return this.tick();
   }
@@ -60,7 +84,7 @@ export class Station {
     if (!song || !(song.url || song.ready)) return false;
     this.queue.shift();
     song.streaming = !song.url;
-    this.current = song;
+    this.setCurrent(song);
     this.player.play(song.url ?? streamUrl(song.task), { fade });
     this.changed();
     return true;
@@ -87,7 +111,7 @@ export class Station {
   }
 
   onEnd() {
-    if (!this.next(0)) this.current = null;
+    if (!this.next(0)) this.setCurrent(null);
     this.changed();
     return this.tick();
   }
@@ -145,10 +169,7 @@ export class Station {
       if (status === "FAILURE") return this.drop(song, true);
       if (status !== "SUCCESS" && !(song.ready && !song.title)) return;
       const full = await this.client.song(song.task);
-      if (full.lyrics || status === "SUCCESS") {
-        song.lyrics = full.lyrics ?? "";
-        song.title = songTitle(full.lyrics);
-      }
+      if (full.lyrics || status === "SUCCESS") song.title = songTitle(full.lyrics);
       if (status === "SUCCESS") {
         song.url = full.song_paths[0];
         this.failures = 0;

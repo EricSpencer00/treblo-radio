@@ -11,9 +11,9 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { height: 100%; }
+html, body { height: 100%; }
 body {
-  margin: 0; min-height: 100%; display: flex; flex-direction: column;
+  margin: 0; display: flex; flex-direction: column;
   background: var(--canvas); color: var(--ink);
   font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none;
@@ -23,10 +23,10 @@ button { border: 0; padding: 0; background: none; cursor: pointer; }
 svg { fill: currentColor; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
-main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; padding: 28px 24px 12px; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 20px; padding: 32px 24px 0; overflow-y: auto; }
 
 .disc {
-  position: relative; width: min(300px, 74vw, 46vh); aspect-ratio: 1; border-radius: 50%;
+  position: relative; flex: none; width: 168px; aspect-ratio: 1; border-radius: 50%;
   background: radial-gradient(80% 80% at 38% 32%, var(--disc-in), var(--disc-out) 78%);
   box-shadow: inset 0 3px 6px oklch(1 0 0 / .5), inset 0 -4px 9px oklch(.2 .01 60 / .1), 0 16px 44px oklch(.24 .012 70 / .16), 0 4px 12px oklch(.24 .012 70 / .1);
 }
@@ -51,6 +51,13 @@ main { flex: 1; display: flex; flex-direction: column; align-items: center; just
 h1 { margin: 0; max-width: 340px; min-height: 2.3em; display: grid; place-content: center; font-size: 26px; line-height: 1.15; font-weight: 650; letter-spacing: -.035em; text-align: center; text-wrap: balance; user-select: text; -webkit-user-select: text; }
 #error { margin: -10px 0 0; color: var(--accent); text-align: center; }
 #error a { color: inherit; }
+
+#played { flex: 0 1 auto; min-height: 120px; width: min(340px, 100%); display: flex; flex-direction: column; margin-top: 8px; }
+h2 { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--rule); font-size: 13px; font-weight: 600; }
+#played-list { margin: 0; padding: 0; list-style: none; overflow-y: auto; }
+#played-list li { border-bottom: 1px solid var(--rule); }
+#played-list button { width: 100%; padding: 10px 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+#played-list button:hover { color: var(--accent); }
 
 .controls { display: flex; align-items: center; gap: 18px; }
 #skip { width: 32px; height: 32px; padding: 6px; }

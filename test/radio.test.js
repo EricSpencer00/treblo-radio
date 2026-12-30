@@ -122,6 +122,24 @@ test("reopening plays leftover songs before making more", async () => {
   assert.equal(r.plays.length, 1);
 });
 
+test("played songs replay from Treblo without a new song", async () => {
+  const r = rig();
+  r.status = "SUCCESS";
+  await r.station.play();
+  await r.station.tick();
+  await r.station.tick();
+  await r.station.skip();
+  assert.deepEqual(r.station.played.map((s) => s.task), ["t1"]);
+  assert.ok(!("url" in r.station.played[0]));
+  await r.station.tick();
+  const made = r.made.length;
+  await r.station.replay("t1");
+  await r.station.tick();
+  assert.equal(r.plays.at(-1)[0], "cdn/t1");
+  assert.deepEqual(r.station.played.map((s) => s.task), ["t2"]);
+  assert.equal(r.made.length, made);
+});
+
 test("errors are readable", async () => {
   const client = trebloClient(() => "k", async () => [402, '{"detail":"no"}']);
   await assert.rejects(client.credits(), { message: "Out of Treblo credits", status: 402 });

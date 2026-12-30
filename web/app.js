@@ -14,7 +14,7 @@ const settings = {
 };
 const client = trebloClient(() => settings.key);
 const player = new Player({ onTime: () => { station.onTime(); drawProgress(); }, onEnd: () => station.onEnd(), onError: () => station.onError() });
-const station = new Station({ client, player, settings: () => settings, saved: load("songs", []), save: (songs) => store("songs", songs), onChange: draw });
+const station = new Station({ client, player, settings: () => settings, saved: load("songs", []), played: load("played", []), save: (songs, played) => { store("songs", songs); store("played", played); }, onChange: draw });
 player.setVolume(settings.volume);
 
 function saveSettings() {
@@ -46,6 +46,14 @@ function draw() {
   }
   $("key-form").hidden = Boolean(settings.key);
   $("controls").hidden = $("styles").hidden = !settings.key;
+  $("played").hidden = !station.played.length;
+  $("played-list").replaceChildren(...station.played.map(({ task, title }) => {
+    const row = Object.assign(document.createElement("button"), { textContent: title });
+    row.onclick = () => { player.unlock(); station.replay(task); };
+    const item = document.createElement("li");
+    item.append(row);
+    return item;
+  }));
   drawProgress();
   if ("mediaSession" in navigator) {
     navigator.mediaSession.metadata = current && new MediaMetadata({ title: current.title ?? "New song", artist: current.styles.join(", ") });

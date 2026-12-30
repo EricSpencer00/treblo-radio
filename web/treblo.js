@@ -22,7 +22,7 @@ async function send(key, method, path, body, idempotencyKey) {
   const headers = { Authorization: `Bearer ${key}` };
   if (json) headers["Content-Type"] = "application/json";
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-  const response = await fetch(API + path, { method, headers, body: json, signal: AbortSignal.timeout(60_000) });
+  const response = await fetch(API + path, { method, headers, body: json, cache: "no-store", signal: AbortSignal.timeout(60_000) });
   return [response.status, await response.text()];
 }
 
