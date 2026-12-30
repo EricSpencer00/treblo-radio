@@ -47,7 +47,6 @@ export function trebloClient(getKey, transport = send) {
     // Free endpoint that validates tags.
     checkStyle: (tag) => call("POST", "/generations/v3/lyrics-length", { lyrics: "la", tags: [tag] }),
     generate: (body, id) => call("POST", "/generations/v3", body, id),
-    status: (task) => call("GET", `/generations/status/${task}`),
     song: (task) => call("GET", `/generations/${task}`),
   };
 }
@@ -62,6 +61,7 @@ export function songRequest(s) {
     output_format: "mp3",
     enable_streaming: true,
     stream_format: "mp3",
+    align_lyrics: true,
     // Treblo wants exactly one of these above 1.
     style_scale: s.follow === "prompt" ? 1 : s.strength,
     prompt_strength: s.follow === "prompt" ? s.strength : 1,
@@ -83,10 +83,12 @@ export function songRequest(s) {
 
 // Treblo returns no title, so use the hook: the most repeated lyric line.
 export function songTitle(lyrics) {
-  const lines = (lyrics ?? "").split("\n")
+  let lines = (lyrics ?? "").split("\n")
     .map((l) => l.replace(/\(.*?\)|\[.*?\]/g, "").replace(/[\s,.;:!?–—-]+$/, "").trim())
     .filter(Boolean);
   if (!lines.length) return "Instrumental";
+  const phrases = lines.filter((l) => l.split(/\s+/).length > 2);
+  if (phrases.length) lines = phrases;
   const count = new Map();
   for (const l of lines) count.set(l.toLowerCase(), (count.get(l.toLowerCase()) ?? 0) + 1);
   const top = Math.max(...count.values());

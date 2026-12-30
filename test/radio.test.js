@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { songRequest, songTitle, trebloClient } from "../web/treblo.js";
 import { Station } from "../web/station.js";
+import { cuePoints } from "../web/player.js";
+import { lyricLines } from "../web/lyrics.js";
 
-const base = { styles: ["yeat", "rap"], words: "auto", lyrics: "", prompt: "", exclude: [], excludeStrength: 2, length: "", variant: "", follow: "styles", strength: 2, crossfade: 6, sleep: 0 };
+const base = { styles: ["yeat", "rap"], words: "auto", lyrics: "", prompt: "", exclude: [], excludeStrength: 2, length: "", variant: "", follow: "styles", strength: 2, ahead: 1, sleep: 0 };
 
 test("one song per request, never a twin pair", () => {
   assert.equal(songRequest(base).num_songs, 1);
@@ -33,13 +35,12 @@ function rig(over = {}, saved = []) {
   const r = { t: 1e12, made: [], status: "GENERATING", plays: [], settings: { ...base, ...over } };
   const player = {
     time: 0, duration: NaN, resume() {}, pause() {}, fadeIn() {}, cue() {}, stop() {},
-    fadeOut() { r.faded = true; }, measure: async () => 180,
+    fadeOut() { r.faded = true; }, measure: async () => ({ in: 0.5, out: 170 }),
     play(url, o) { r.plays.push([url, o]); this.time = o.at ?? 0; this.duration = url.includes("stream") ? Infinity : 180; },
   };
   const client = {
     generate: async (body, id) => { r.made.push(id); if (r.fail) throw r.fail; return { task_id: `t${r.made.length}` }; },
-    status: async () => r.status,
-    song: async (id) => ({ lyrics: "hook\nhook", song_paths: r.status === "SUCCESS" ? [`cdn/${id}`] : null }),
+    song: async (id) => ({ status: r.status, alignment_status: "SUCCESS", lyrics: "hook\nhook", song_paths: r.status === "SUCCESS" ? [`cdn/${id}`] : null }),
   };
   let n = 0;
   r.player = player;
@@ -47,7 +48,7 @@ function rig(over = {}, saved = []) {
   return r;
 }
 
-test("streams the first song, keeps exactly one ahead, crossfades", async () => {
+test("streams the first song, keeps exactly one ahead, cuts where the music ends", async () => {
   const r = rig();
   await r.station.play();
   assert.equal(r.made.length, 1);
@@ -58,9 +59,12 @@ test("streams the first song, keeps exactly one ahead, crossfades", async () => 
   r.status = "SUCCESS";
   for (let i = 0; i < 5; i++) await r.station.tick();
   assert.equal(r.made.length, 2);
-  r.player.time = 175;
+  r.player.time = 168;
   r.station.onTime();
-  assert.deepEqual(r.plays[1], ["cdn/t2", { fade: 5 }]);
+  assert.equal(r.plays.length, 1);
+  r.player.time = 169.2;
+  r.station.onTime();
+  assert.deepEqual(r.plays[1], ["cdn/t2", { fade: 1.5, at: 0.5 }]);
   await r.station.tick();
   assert.equal(r.made.length, 3);
 });
@@ -143,4 +147,30 @@ test("played songs replay from Treblo without a new song", async () => {
 test("errors are readable", async () => {
   const client = trebloClient(() => "k", async () => [402, '{"detail":"no"}']);
   await assert.rejects(client.credits(), { message: "Out of Treblo credits", status: 402 });
+});
+
+test("makes as many songs ahead as asked, and no more", async () => {
+  const r = rig({ ahead: 4 });
+  r.status = "SUCCESS";
+  await r.station.play();
+  for (let i = 0; i < 12; i++) await r.station.tick();
+  assert.equal(r.station.queue.length, 4);
+  assert.equal(r.made.length, 5);
+  const last = r.station.queue[3].task;
+  await r.station.jump(last);
+  assert.equal(r.station.current.task, last);
+});
+
+test("cue points skip a quiet head and tail", () => {
+  const rate = 1000;
+  const s = Float32Array.from({ length: 60 * rate }, (_, i) => (i > 2 * rate && i < 52 * rate ? 0.5 : 0.001) * (i % 2 ? 1 : -1));
+  const cue = cuePoints(s, rate);
+  assert.ok(Math.abs(cue.in - 1.95) < 0.1 && Math.abs(cue.out - 52) < 0.1, JSON.stringify(cue));
+});
+
+test("lyric lines take their times from the flat word list", () => {
+  const words = [["[Verse]\nHey", 1], ["you", 1.5], ["Go", 3]].map(([word, start]) => ({ word, start, end: start + 0.2 }));
+  const lines = lyricLines("[Verse]\nHey, you\n\nGo", words);
+  assert.deepEqual(lines.map((l) => l.start), [1, 3]);
+  assert.equal(lyricLines("One", null)[0].start, undefined);
 });

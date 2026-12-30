@@ -4,9 +4,9 @@ A radio that never repeats. Pick styles, press play, and [Treblo](https://treblo
 
 [Download](https://github.com/EricSpencer00/treblo-radio/releases/latest) for macOS, Windows or Linux. You need a [Treblo API key](https://treblo.com/developers).
 
-- One song is made ahead of the one playing. Pausing, or the sleep timer, stops new songs.
+- Choose how many songs, 1 to 10, are made ahead of the one playing. Pausing, or the sleep timer, stops new songs.
 - A song costs 100 Treblo credits. Replaying a played song is free. Songs left over when you quit play first next time.
-- Songs stream from Treblo and are never downloaded. Treblo deletes them after 7 days.
+- Songs stream from Treblo and are downloaded only when you save one. Treblo deletes them after 7 days.
 
 ## Your key
 

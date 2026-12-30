@@ -1,5 +1,21 @@
 const SILENCE = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
 
+// Trims quiet heads and tails, measured against the song's own loudness.
+export function cuePoints(samples, rate) {
+  const step = Math.round(rate / 20);
+  const levels = [];
+  for (let i = 0; i + step <= samples.length; i += step) {
+    let sum = 0;
+    for (let j = i; j < i + step; j++) sum += samples[j] * samples[j];
+    levels.push(Math.sqrt(sum / step));
+  }
+  const loud = levels.toSorted((x, y) => x - y)[Math.floor(levels.length * 0.75)];
+  const length = samples.length / rate;
+  const first = levels.findIndex((l) => l > loud * 0.15) / 20;
+  const last = (levels.findLastIndex((l) => l > loud * 0.25) + 1) / 20;
+  return { in: Math.min(8, Math.max(0, first - 0.05)), out: Math.max(length - 15, last) };
+}
+
 // Two decks with plain element volume. Web Audio plays Treblo's live streams silently in WebKit.
 export class Player {
   constructor({ onTime, onEnd, onError }) {
@@ -16,7 +32,7 @@ export class Player {
       audio.addEventListener("error", when(() => { this.loaded = false; onError(); }));
       return deck;
     });
-    setInterval(() => this.mix(), 40);
+    setInterval(() => { this.mix(); if (this.loaded) onTime(); }, 50);
   }
 
   // Safari lets an element play later only if it first played inside a click.
@@ -55,15 +71,11 @@ export class Player {
   get time() { return this.loaded ? this.deck.audio.currentTime : 0; }
   get duration() { return this.loaded ? this.deck.audio.duration : NaN; }
 
-  // A stream has no length, so read it from the finished file.
-  measure(url) {
-    return new Promise((resolve) => {
-      const audio = new Audio();
-      audio.preload = "metadata";
-      audio.onloadedmetadata = () => resolve(audio.duration);
-      audio.onerror = () => resolve(undefined);
-      audio.src = url;
-    });
+  // Decoded in memory only, to find where the music starts and ends.
+  async measure(url) {
+    const bytes = await (await fetch(url)).arrayBuffer();
+    const audio = await new OfflineAudioContext(1, 1, 22050).decodeAudioData(bytes);
+    return cuePoints(audio.getChannelData(0), audio.sampleRate);
   }
 
   cue(url) {
@@ -83,11 +95,13 @@ export class Player {
     this.fade(next, 0, 0);
     next.audio.addEventListener("playing", () => {
       if (this.deck !== next) return;
-      this.fade(next, 1, at ? 0.2 : Math.min(fade, 1.5));
+      this.fade(next, 1, 0.1);
       this.fade(old, 0, fade, true);
     }, { once: true });
     next.audio.play().catch(() => {});
   }
+
+  seek(time) { if (this.loaded) this.deck.audio.currentTime = time; }
 
   pause() { for (const { audio } of this.decks) audio.pause(); }
   resume() { if (this.loaded) this.deck.audio.play().catch(() => {}); }

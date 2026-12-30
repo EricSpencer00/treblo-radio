@@ -10,18 +10,19 @@
   </head>
   <body>
     <main>
-      <div class="disc" id="disc">
-        <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
-          <circle cx="100" cy="100" r="97" />
-          <circle id="progress" cx="100" cy="100" r="97" pathLength="1" />
-        </svg>
-        <button id="play" class="center" aria-label="Play">
-          <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
-          <svg class="i-pause" viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2" /><rect x="14" y="4" width="4.5" height="16" rx="1.2" /></svg>
-        </button>
+      <div class="now">
+        <div class="disc" id="disc">
+          <svg class="ring" viewBox="0 0 200 200" aria-hidden="true">
+            <circle cx="100" cy="100" r="97" />
+            <circle id="progress" cx="100" cy="100" r="97" pathLength="1" />
+          </svg>
+          <button id="play" class="center" aria-label="Play">
+            <svg class="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z" /></svg>
+            <svg class="i-pause" viewBox="0 0 24 24"><rect x="5.5" y="4" width="4.5" height="16" rx="1.2" /><rect x="14" y="4" width="4.5" height="16" rx="1.2" /></svg>
+          </button>
+        </div>
+        <h1 id="title" aria-live="polite"></h1>
       </div>
-
-      <h1 id="title" aria-live="polite"></h1>
       <p id="error" role="alert" hidden></p>
 
       <form id="key-form" hidden>
@@ -32,15 +33,26 @@
 
       <div id="controls" class="controls">
         <input id="volume" type="range" min="0" max="1" step="0.01" aria-label="Volume" />
+        <button id="save" aria-label="Save song"><svg viewBox="0 0 24 24"><path d="M11 3h2v10.2l3.6-3.6L18 11l-6 6-6-6 1.4-1.4 3.6 3.6zM5 19h14v2H5z" /></svg></button>
+        <button id="show-lyrics" aria-label="Lyrics" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-6l-5 4.5V17H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm3 4.5v2h8v-2zm0 4v2h5v-2z" fill-rule="evenodd" /></svg></button>
         <button id="skip" aria-label="Skip"><svg viewBox="0 0 24 24"><path d="M5 5v14a.8.8 0 0 0 1.2.7L17 12.7V19h2.5V5H17v6.3L6.2 4.3A.8.8 0 0 0 5 5z" /></svg></button>
       </div>
 
       <div id="styles" class="chips"></div>
 
-      <section id="played" hidden>
-        <h2>Played</h2>
-        <ol id="played-list"></ol>
-      </section>
+      <div id="lists">
+        <section id="next">
+          <h2>Next
+            <select id="ahead" aria-label="Songs ahead"></select>
+          </h2>
+          <ol></ol>
+        </section>
+        <section id="played">
+          <h2>Played</h2>
+          <ol></ol>
+        </section>
+      </div>
+      <div id="lyrics"></div>
     </main>
 
     <footer>
@@ -53,6 +65,7 @@
           <option value="0">Off</option>
         </select>
       </label>
+      <span id="credits"></span>
       <button id="open-settings">Settings</button>
     </footer>
 
@@ -92,9 +105,7 @@
         </fieldset>
         <label>Strength<input type="range" name="strength" min="1.5" max="5" step="0.5" /></label>
         <hr />
-        <label>Crossfade<input type="range" name="crossfade" min="0" max="12" step="1" /></label>
         <label>API key<input type="password" name="key" autocomplete="off" /></label>
-        <div class="row"><span>Credits</span><span id="credits">–</span></div>
         <button class="done">Done</button>
       </form>
     </dialog>
