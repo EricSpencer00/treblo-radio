@@ -14,7 +14,7 @@ const settings = {
   ...load("settings", {}),
 };
 const client = trebloClient(() => settings.key);
-const player = new Player({ onTime: () => { station.onTime(); drawProgress(); lyrics.move(player.time); }, onEnd: () => station.onEnd(), onError: () => station.onError() });
+const player = new Player({ onTime: () => { station.onTime(); drawProgress(); lyrics.move(player.time, player.time + station.remaining()); }, onEnd: () => station.onEnd(), onError: () => station.onError() });
 const station = new Station({ client, player, settings: () => settings, saved: load("songs", []), played: load("played", []), save: (songs, played) => { store("songs", songs); store("played", played); }, onChange: draw });
 const lyrics = new LyricsView($("lyrics"), (time) => { if (!station.current?.streaming) player.seek(time); });
 player.setVolume(settings.volume);
@@ -32,20 +32,63 @@ function drawProgress() {
   $("progress").style.strokeDasharray = station.current ? `${done} 1` : "";
 }
 
-const lists = {};
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const EASE = "cubic-bezier(.22, 1, .36, 1)";
+
+const lists = { next: new Map(), played: new Map() };
 function drawList(id, songs, play) {
-  const key = JSON.stringify(songs.map((s) => [s.task, s.title, isReady(s)]));
-  if (lists[id] === key) return;
-  lists[id] = key;
-  $(id).querySelector("ol").replaceChildren(...songs.map((song) => {
-    const row = Object.assign(document.createElement("button"), { className: "song", textContent: song.title ?? "New song" });
+  const old = lists[id];
+  const list = $(id).querySelector("ol");
+  if (songs.length === old.size && songs.every((s, i) => list.children[i] === old.get(s.task) && old.get(s.task).look === `${s.title} ${isReady(s)}`)) return;
+  const tops = new Map([...old].map(([task, item]) => [task, item.offsetTop]));
+  const items = new Map(songs.map((song) => {
+    const item = old.get(song.task) ?? document.createElement("li");
+    if (!item.firstChild) {
+      const row = Object.assign(document.createElement("button"), { className: "song" });
+      row.onclick = () => { player.unlock(); play(song.task); };
+      item.append(row);
+      if (id === "next") item.append(Object.assign(document.createElement("span"), { className: "eta" }));
+    }
+    item.look = `${song.title} ${isReady(song)}`;
+    const row = item.firstChild;
+    const title = song.title ?? "New song";
+    if (row.textContent !== title) {
+      if (row.textContent) enter(row);
+      row.textContent = title;
+    }
     row.disabled = id === "next" && !isReady(song);
-    row.onclick = () => { player.unlock(); play(song.task); };
-    const item = document.createElement("li");
-    item.append(row);
-    if (id === "next") item.append(Object.assign(document.createElement("span"), { className: "eta" }));
-    return item;
+    return [song.task, item];
   }));
+  lists[id] = items;
+  list.replaceChildren(...items.values());
+  if (calm.matches || !list.clientHeight) return;
+  for (const [task, item] of items) {
+    const moved = tops.has(task) ? tops.get(task) - item.offsetTop : 0;
+    if (!tops.has(task)) enter(item);
+    else if (moved) item.animate({ translate: [`0 ${moved}px`, "0 0"] }, { duration: 450, easing: EASE });
+  }
+}
+
+function enter(node) {
+  if (!calm.matches) node.animate({ opacity: [0, 1], translate: ["0 10px", "0 0"], filter: ["blur(4px)", "blur(0)"] }, { duration: 450, easing: EASE });
+}
+
+function setTitle(text) {
+  if ($("title").textContent === text) return;
+  $("title").textContent = text;
+  enter($("title"));
+}
+
+// The disc, title and controls travel between the two layouts.
+function setLyrics(open) {
+  if (document.body.classList.contains("lyrics") === open) return;
+  const change = () => {
+    document.body.classList.toggle("lyrics", open);
+    $("show-lyrics").setAttribute("aria-pressed", open);
+    lyrics.active = null;
+  };
+  if (document.startViewTransition && !calm.matches && !document.hidden) document.startViewTransition(change).ready.catch(() => {});
+  else change();
 }
 
 function drawWaits() {
@@ -89,7 +132,7 @@ function draw() {
   $("disc").classList.toggle("making", making);
   $("play").setAttribute("aria-label", on ? "Pause" : "Play");
   $("skip").disabled = !on || !current;
-  $("title").textContent = making ? "Making a song" : current?.title ?? (current ? "New song" : "Treblo Radio");
+  setTitle(making ? "Making a song" : current?.title ?? (current ? "New song" : "Treblo Radio"));
   $("error").hidden = !error;
   $("error").textContent = error?.message ?? "";
   if (error?.status === "cors") {
@@ -102,8 +145,8 @@ function draw() {
   $("save").setAttribute("aria-label", current?.saved ? "Saved" : "Save song");
   $("save").classList.toggle("saved", Boolean(current?.saved));
   $("show-lyrics").disabled = !current?.lyrics;
-  document.body.classList.toggle("lyrics", Boolean(settings.showLyrics && current?.lyrics));
-  $("show-lyrics").setAttribute("aria-pressed", document.body.classList.contains("lyrics"));
+  // Between songs the lyrics view stays open and waits.
+  setLyrics(Boolean(settings.showLyrics && (current ? current.lyrics !== "" : on && document.body.classList.contains("lyrics"))));
   lyrics.show(current);
   $("lists").hidden = !settings.key;
   $("played").hidden = !station.played.length;
@@ -200,7 +243,7 @@ $("save").onclick = async () => {
   try { await saveSong(station.current); } catch { station.error = { message: "Couldn’t save the song", status: 0 }; }
   station.changed();
 };
-$("show-lyrics").onclick = () => { settings.showLyrics = !document.body.classList.contains("lyrics"); store("settings", settings); draw(); };
+$("show-lyrics").onclick = () => { settings.showLyrics = !settings.showLyrics || !document.body.classList.contains("lyrics"); store("settings", settings); draw(); };
 $("ahead").append(...Array.from({ length: 10 }, (_, i) => new Option(`${i + 1} ahead`, i + 1)));
 $("ahead").value = settings.ahead;
 $("ahead").onchange = ({ target }) => { settings.ahead = Number(target.value); store("settings", settings); station.tick(); };

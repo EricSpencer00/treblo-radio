@@ -172,5 +172,8 @@ test("lyric lines take their times from the flat word list", () => {
   const words = [["[Verse]\nHey", 1], ["you", 1.5], ["Go", 3]].map(([word, start]) => ({ word, start, end: start + 0.2 }));
   const lines = lyricLines("[Verse]\nHey, you\n\nGo", words);
   assert.deepEqual(lines.map((l) => l.start), [1, 3]);
+  assert.equal(lines[1].focus, 2.75);
+  const quick = lyricLines("a b\nc", [["a", 1], ["b", 1.9], ["c", 2]].map(([word, start]) => ({ word, start, end: start })));
+  assert.equal(quick[1].focus, 2);
   assert.equal(lyricLines("One", null)[0].start, undefined);
 });
